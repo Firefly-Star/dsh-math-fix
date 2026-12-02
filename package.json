@@ -1,0 +1,58 @@
+{
+  "name": "dsh-math-fix",
+  "version": "0.2.0",
+  "description": "Repair DSH web chat rendering when a display-math block wraps across lines: the swallowed remainders are re-rendered as real Markdown instead of a red KaTeX error blob",
+  "type": "module",
+  "main": "index.js",
+  "icon": "assets/plugin-icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "assets/plugin-icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.2 <0.4.0-0"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin",
+    "markdown",
+    "katex",
+    "math",
+    "rendering"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Firefly-Star/dsh-math-fix.git"
+  },
+  "homepage": "https://github.com/Firefly-Star/dsh-math-fix#readme",
+  "bugs": {
+    "url": "https://github.com/Firefly-Star/dsh-math-fix/issues"
+  },
+  "author": "Firefly-Star"
+}
