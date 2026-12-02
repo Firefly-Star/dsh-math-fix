@@ -95,8 +95,13 @@ window.__ModuleLoader__.load({
 		 *   P_3=\frac{...}\begin{pmatrix}...\end{pmatrix},\qquad\n P_1=...\end{pmatrix}.$$ 验证：...
 		 * 第一个 "$$" 就是原本想闭合它的那个定界符；它后面是整条消息的余下部分。
 		 *
+		 * 只认"跨行块"这一种形态，宁可放过不可错杀：
+		 *   - 公式体里必须真的有过换行（单行公式报错是它自己写错了，不是吞段落）；
+		 *   - 闭合的 $$ 必须在行尾（后面紧跟换行或到头）。
+		 * 这两条能把"价格是 100，另一个 $$200 块"这类纯文本误伤挡在外面。
+		 *
 		 * @param src - .katex-error 的 textContent
-		 * @returns 还原后的 Markdown；无法可靠还原时返回 null（保持原样）
+		 * @returns 还原后的 Markdown；不是"吞段落"形态时返回 null（保持原样）
 		 */
 		function repairSource(src) {
 			if (typeof src !== 'string' || src === '') return null;
@@ -106,12 +111,42 @@ window.__ModuleLoader__.load({
 			const close = body.indexOf('$$');
 			// 没有多余的 $$：说明这条公式本身就写错了，不是"吞段落"那种情况，不动它
 			if (close < 0) return null;
-			const formula = body.slice(0, close).trim();
+
+			const rawFormula = body.slice(0, close);
+			// 闭合符必须在行尾（允许行尾空格/制表符）→ 否则大概率不是定界符
+			let after = close + 2;
+			while (after < body.length && (body[after] === ' ' || body[after] === '\t')) after += 1;
+			if (after < body.length && body[after] !== '\n' && body[after] !== '\r') return null;
+
+			// 跨行是这毛病的本质特征，但"哪一半跨行"取决于解析器把第一行当成正文还是
+			// meta：两种形态都见过，所以公式体与尾巴只要有一处换行就算数。
+			// 单行内容（"价格是 100，另一个 $$200 块"）两边都没有换行，被挡在外面。
 			const rest = body.slice(close + 2).replace(/^\s+/, '');
+			if (!rawFormula.includes('\n') && !rest.includes('\n')) return null;
+
+			const formula = rawFormula.trim();
 			if (formula === '') return null;
 			// \[ ... \] 是 DSH 支持跨行的块级公式写法
 			const head = '\\[\n' + formula + '\n\\]';
 			return rest === '' ? head : head + '\n\n' + rest;
+		}
+
+		/**
+		 * 取红块所在块级元素里、红块之前的文本：形如"用 Sylvester 展开：$$…"的
+		 * 段落会连着正文一起被隐藏，这里把前置文字补回去。
+		 * @param span - .katex-error
+		 * @param anchor - <p> 或 span 自身
+		 * @returns 前置纯文本（可能为空串）
+		 */
+		function leadingText(span, anchor) {
+			if (anchor === span) return '';
+			let out = '';
+			for (const node of anchor.childNodes) {
+				if (node === span) break;
+				if (node.nodeType === 1 && node.contains(span)) break;
+				out += node.textContent ?? '';
+			}
+			return out.trim();
 		}
 
 		/* ────────────────────────── 修复引擎 ────────────────────────── */
@@ -133,15 +168,20 @@ window.__ModuleLoader__.load({
 
 			function repairOne(span) {
 				const src = span.textContent ?? '';
-				const text = repairSource(src);
-				if (text === null) {
-					span.setAttribute(ATTR_ANCHOR, 'skip');
-					return;
-				}
 
 				// 公式节点可能包在 <p> 里，也可能是消息容器的直接子节点
 				const parent = span.parentElement;
 				const anchor = parent !== null && parent.tagName === 'P' ? parent : span;
+
+				const prefix = leadingText(span, anchor);
+				const repaired = repairSource(src);
+				if (repaired === null) {
+					// 记下当时的源码：流式输出会让它变长，变了再重试（见 scan）
+					anchor.setAttribute(ATTR_ANCHOR, 'skip');
+					anchor.dataset.dmfSkipSrc = src;
+					return;
+				}
+				const text = prefix === '' ? repaired : prefix + '\n\n' + repaired;
 
 				// 同一条消息被 React 重渲染后，旧的重放节点可能还挂着 —— 复用，别叠罗汉
 				const container = anchor.parentElement;
@@ -178,6 +218,28 @@ window.__ModuleLoader__.load({
 				anchor.__dmfHost = host;
 				anchor.after(host);
 				hosts.add(host);
+
+				// 回退闸门：重放出来的内容里若还带 KaTeX 错误，说明这次切分是错的
+				// （把非公式内容当成公式了）—— 立刻还原，别用"另一种红字"换掉原来的红字。
+				// 注意：KaTeX 在 throwOnError:false 下不抛异常，而是把出错的片段染成
+				// errorColor 内嵌进公式里（MathML 上是 mathcolor 属性），两种形态都要认。
+				setTimeout(() => {
+					if (!host.isConnected) return;
+					if (host.querySelector('.katex-error, [mathcolor="#cc0000"]') === null) return;
+					try {
+						host.__dmfRoot?.unmount();
+					} catch {
+						/* 已经卸载过 */
+					}
+					host.remove();
+					hosts.delete(host);
+					anchor.removeAttribute(ATTR_ANCHOR);
+					anchor.removeAttribute(ATTR_HIDDEN);
+					anchor.setAttribute(ATTR_ANCHOR, 'skip');
+					anchor.dataset.dmfSkipSrc = src;
+					delete anchor.dataset.dmfSrc;
+					delete anchor.__dmfHost;
+				}, 80);
 			}
 
 			/* ── 流式输出：源码变长了就把旧重放撤掉，等下一轮重做 ── */
@@ -228,7 +290,21 @@ window.__ModuleLoader__.load({
 				refreshStale();
 				sweep();
 				for (const span of document.querySelectorAll(ERROR_SEL)) {
-					if (span.hasAttribute(ATTR_ANCHOR)) continue;
+					// 自己重放出来的错误绝不二次修复（否则可能无限套娃）
+					if (span.closest(`[${ATTR_HOST}]`) !== null) continue;
+
+					const parent = span.parentElement;
+					const anchor = parent !== null && parent.tagName === 'P' ? parent : span;
+					const mark = anchor.getAttribute(ATTR_ANCHOR);
+					if (mark === 'skip') {
+						// 流式输出会继续往这个节点里写；源码变了就重新判断一次
+						if (anchor.dataset.dmfSkipSrc === (span.textContent ?? '')) continue;
+						anchor.removeAttribute(ATTR_ANCHOR);
+						delete anchor.dataset.dmfSkipSrc;
+					} else if (mark !== null) {
+						continue;
+					}
+
 					try {
 						repairOne(span);
 					} catch (error) {

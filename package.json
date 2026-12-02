@@ -1,6 +1,6 @@
 {
   "name": "dsh-math-fix",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Repair DSH web chat rendering when a display-math block wraps across lines: the swallowed remainders are re-rendered as real Markdown instead of a red KaTeX error blob",
   "type": "module",
   "main": "index.js",
@@ -56,3 +56,4 @@
   },
   "author": "Firefly-Star"
 }
+
